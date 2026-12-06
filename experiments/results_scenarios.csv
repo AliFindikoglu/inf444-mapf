@@ -1,0 +1,11 @@
+scenario_key,scenario_name,agents,algorithm,solved,status,violations,soc,makespan,runtime_ms,hl_nodes,ll_states,memory_kb
+swap_corridor,Narrow Corridor (Swap),2,Cooperative A*,True,solved,0,15.0,9.0,0.596,0,22,13.8
+swap_corridor,Narrow Corridor (Swap),2,CBS,True,solved,0,15.0,9.0,2.87,8,191,26.5
+cooperative_trap,Priority Trap (CA* vs CBS),2,Cooperative A*,False,no_solution,0,,,0.867,0,143,30.8
+cooperative_trap,Priority Trap (CA* vs CBS),2,CBS,True,solved,0,11.0,6.0,3.404,14,243,19.5
+intersection_4,Intersection (4 Agents),4,Cooperative A*,True,solved,0,29.0,8.0,0.709,0,40,13.7
+intersection_4,Intersection (4 Agents),4,CBS,True,solved,0,29.0,8.0,13.811,32,776,62.9
+bottleneck_4,Bottleneck (4 Agents),4,Cooperative A*,True,solved,0,42.0,13.0,1.674,0,129,32.5
+bottleneck_4,Bottleneck (4 Agents),4,CBS,True,solved,0,42.0,13.0,1333.252,1024,93616,2358.7
+warehouse_8,Warehouse (8 Agents),8,Cooperative A*,True,solved,0,130.0,18.0,4.588,0,409,73.9
+warehouse_8,Warehouse (8 Agents),8,CBS,True,solved,0,116.0,18.0,45.263,40,2152,129.6

@@ -1,0 +1,273 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage{microtype}
+\usepackage{placeins}
+
+\graphicspath{{figures/}}
+
+\title{Rapport de Projet INF444 :\\Multi-Agent Pathfinding (MAPF)}
+
+\author{
+\IEEEauthorblockN{Ali F{\i}nd{\i}ko\u{g}lu}
+\IEEEauthorblockA{22401023}
+\and
+\IEEEauthorblockN{Kendal T\"uz\"un}
+\IEEEauthorblockA{22401024}
+\and
+\IEEEauthorblockN{Ziya Hatipo\u{g}lu}
+\IEEEauthorblockA{22401976}
+\and
+\IEEEauthorblockN{Furkan Arda Karaman}
+\IEEEauthorblockA{22401981}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Le probl\`eme de recherche de chemin multi-agents (\textit{Multi-Agent Pathfinding} -- MAPF) consiste \`a planifier simultan\'ement des trajectoires sans collision pour $k$ agents sur un environnement partag\'e. Bien que la planification pour un seul agent soit polynomiale, le MAPF optimal est NP-difficile en raison de la croissance exponentielle de l'espace d'\'etats joint ($|V|^k$). Dans ce projet, nous formalisons math\'ematiquement le MAPF sur grille 2D discr\`ete, pr\'esentons une abstraction rigoureuse, puis impl\'ementons et comparons deux techniques d'intelligence artificielle en Python : une approche d\'ecoupl\'ee par priorit\'es (\textbf{Cooperative A*}) et une approche optimale \`a deux niveaux (\textbf{Conflict-Based Search -- CBS}) enrichie d'une heuristique \textit{True-Distance} (BFS) et d'une table d'\'evitement de conflits (CAT). Nous d\'eveloppons \'egalement une application interactive (\textit{Pygame}) illustrant la r\'esolution des conflits en temps r\'eel, et \'evaluons exp\'erimentalement le compromis fondamental entre optimalit\'e, compl\'etude et passage \`a l'\'echelle.
+\end{abstract}
+
+% =====================================================================
+\section{Description et Analyse du Probl\`eme}
+% =====================================================================
+
+\subsection{Objectif, Donn\'ees d'Entr\'ee et R\'esultats Attendus}
+Le probl\`eme MAPF appara\^it dans de nombreux domaines industriels modernes : flottes de robots autonomes dans les entrep\^ots logistiques, gestion de trafic a\'erien de drones ou jeux vid\'eo strat\'egiques. L'\textbf{objectif} est de calculer un plan collectif permettant \`a chaque agent de rejoindre sa cible \`a partir de sa position initiale sans aucune collision, tout en minimisant un co\^ut global.
+
+\begin{itemize}
+    \item \textbf{Entr\'ees :} Un graphe non orient\'e $G=(V,E)$ repr\'esentant les cellules libres d'une grille 2D, un ensemble de $k$ agents $A=\{a_1,\dots,a_k\}$, leurs positions initiales distinctes $s_i \in V$ et leurs cibles distinctes $g_i \in V$.
+    \item \textbf{Sortie attendue :} Un ensemble de trajectoires $\Pi=\{p_1,\dots,p_k\}$ valides et sans conflit de sommet ni d'ar\^ete, ou un constat d'\'echec/timeout si aucune solution n'est trouv\'ee.
+\end{itemize}
+
+\subsection{Pourquoi le MAPF est-il Complexe ?}
+Pour un seul agent ($k=1$), un algorithme tel que A* trouve le plus court chemin en temps polynomial. D\`es que $k > 1$, le MAPF (minimisant le \textit{Sum-of-Costs} ou le \textit{Makespan}) est prouv\'e \textbf{NP-difficile}~\cite{yu2013structure} :
+\begin{enumerate}
+    \item \textbf{Explosion combinatoire :} L'espace d'\'etats joint comporte $|V|^k$ configurations et le facteur de branchement atteint $5^k$ (4 directions cardinales + attente par agent). Sur une simple grille $10\times 10$ avec $k=10$ agents, on obtient jusqu'\`a $100^{10}=10^{20}$ \'etats.
+    \item \textbf{Blocages mutuels (\textit{Deadlocks}) :} Dans les couloirs \'etroits ou goulets d'\'etranglement, des agents se croisant en sens oppos\'e peuvent se bloquer mutuellement ; un agent doit parfois reculer ou se r\'efugier temporairement pour laisser passer un autre.
+\end{enumerate}
+
+% =====================================================================
+\section{Formulation Math\'ematique et Simplification}
+% =====================================================================
+
+\subsection{Mod\'elisation Formelle}
+Nous mod\'elisons le probl\`eme selon le cadre classique de la recherche dans un espace d'\'etats~\cite{stern2019multi} :
+\begin{itemize}
+    \item \textbf{Environnement :} Graphe $G=(V,E)$ o\`u $V \subseteq \{0,\dots,W-1\}\times\{0,\dots,H-1\}$ d\'esigne les cellules praticables et $(u,v)\in E \iff \|u-v\|_1 = 1$.
+    \item \textbf{Temps discret et actions :} À chaque pas $t \in \mathbb{N}$, chaque agent $a_i$ en $v \in V$ choisit une action dans $\mathcal{U}(v) = \{\text{Haut}, \text{Bas}, \text{Gauche}, \text{Droite}, \text{Attendre}\}$.
+    \item \textbf{\'Etat joint et transition :} $S_t = (v_1^t, \dots, v_k^t) \in V^k$, avec $S_0=(s_1,\dots,s_k)$, $S_{\text{goal}}=(g_1,\dots,g_k)$ et $S_{t+1} = T(S_t, \mathbf{u}_t)$.
+    \item \textbf{Politique \textit{Stay-at-Target} :} Un chemin $p_i = (v_i^0,\dots,v_i^{T_i})$ v\'erifie $v_i^0=s_i$, $v_i^{T_i}=g_i$ et $v_i^t = g_i$ pour tout $t \ge T_i$ (l'agent reste sur sa cible et continue d'occuper la cellule).
+\end{itemize}
+
+Un plan $\Pi$ est \textbf{valide} si et seulement s'il respecte deux contraintes strictes pour tous $i \neq j$ et tout $t \ge 0$ :
+\begin{align}
+    \text{\textbf{Conflit de sommet :}} \quad & v_i^t \neq v_j^t \label{eq:vertex} \\
+    \text{\textbf{Conflit d'ar\^ete :}} \quad & \neg\big(v_i^t = v_j^{t+1} \;\land\; v_i^{t+1} = v_j^t\big) \label{eq:edge}
+\end{align}
+
+La qualit\'e d'un plan valide est mesur\'ee par deux crit\`eres :
+\begin{equation}
+    J_{\text{SoC}}(\Pi) = \sum_{i=1}^{k} T_i, \qquad J_{\text{MK}}(\Pi) = \max_{1 \le i \le k} T_i
+\end{equation}
+o\`u $J_{\text{SoC}}$ (\textit{Sum of Costs}) repr\'esente le co\^ut total cumul\'e (minimis\'e par notre impl\'ementation de CBS) et $J_{\text{MK}}$ (\textit{Makespan}) la dur\'ee globale de la mission.
+
+\subsection{Simplification et Abstraction du Probl\`eme}
+Afin de traiter le probl\`eme sans en d\'enaturer le d\'efi NP-difficile, nous introduisons les simplifications synth\'etis\'ees dans le Tableau~\ref{tab:simplification}.
+
+\begin{table}[t]
+\centering
+\caption{Synth\`ese de la Simplification et de l'Abstraction du Mod\`ele}
+\label{tab:simplification}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}p{2.25cm}p{5.95cm}@{}}
+\toprule
+\textbf{Dimension} & \textbf{Choix retenus pour notre mod\`ele MAPF} \\
+\midrule
+Aspects simplifi\'es & Espace continu $\to$ grille 2D ; temps continu $\to$ pas unitaires discrets ; 4 directions + attente. \\
+Hypoth\`eses introduites & Agents ponctuels homog\`enes, vitesse uniforme (1 cellule/pas), environnement statique, d\'eterministe et totalement observable, synchronisation parfaite. \\
+Caract\'eristiques conserv\'ees & \'Evitement strict des collisions (sommet/ar\^ete), explosion $|V|^k$, \textit{deadlocks} dans les goulets, compromis optimalit\'e vs rapidit\'e. \\
+Aspects non repr\'esent\'es & Cin\'ematique physique (inertie, acc\'el\'eration), bruit capteurs, pannes, obstacles mobiles et t\^aches dynamiques (\textit{Lifelong MAPF}). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{Techniques d'Intelligence Artificielle}
+% =====================================================================
+
+Pour \'etudier le compromis entre rapidit\'e et optimalit\'e, nous avons impl\'ement\'e \textit{from scratch} en Python (biblioth\`eque standard \texttt{heapq}) deux algorithmes majeurs reposant sur un moteur bas niveau commun.
+
+\subsection{Recherche Bas Niveau : Space-Time A* et Heuristiques}
+Contrairement \`a un A* classique sur $(x,y)$, notre solveur bas niveau recherche dans l'espace-temps $s=(x,y,t)$ avec $g(s)=t$, autorisant l'action \texttt{WAIT} et le respect de contraintes ponctuelles $(v,t)$, d'ar\^ete $(u\to v,t)$ et permanentes (cibles occup\'ees). Pour guider la recherche sans perdre l'optimalit\'e ($f(s)=g(s)+h(s)$), nous avons impl\'ement\'e deux heuristiques admissibles :
+\begin{itemize}
+    \item \textbf{Distance de Manhattan :} $h_M(v, g_i) = |r - r_g| + |c - c_g|$, calcul\'ee en $O(1)$ mais aveugle aux obstacles.
+    \item \textbf{Heuristique \textit{True-Distance} (BFS) :} Un parcours en largeur (BFS) pr\'ecalcul\'e depuis chaque cible $g_i$ fournit la distance r\'eelle exacte contournant les murs. Elle demeure admissible et coh\'erente, tout en \'elaguant massivement les impasses.
+\end{itemize}
+
+\subsection{Approche 1 : Cooperative A* (Planification par Priorit\'es)}
+Inspir\'e de Silver~\cite{silver2005cooperative}, \textbf{Cooperative A*} planifie les agents s\'equentiellement selon un ordre de priorit\'e fixe ($a_0, a_1, \dots, a_{k-1}$). Chaque agent ex\'ecute Space-Time A* puis inscrit ses cellules occup\'ees, ses ar\^etes inverses et sa cible finale (r\'eservation permanente) dans une \textit{table de r\'eservation} partag\'ee.
+\begin{itemize}
+    \item \textbf{Avantage :} Tr\`es rapide -- seulement $k$ appels \`a Space-Time A*.
+    \item \textbf{Limites :} \textbf{Non optimal} (les agents prioritaires ne font aucune concession) et \textbf{incomplet} (un agent prioritaire peut bloquer d\'efinitivement un passage \'etroit).
+\end{itemize}
+
+\subsection{Approche 2 : Conflict-Based Search (CBS) avec CAT}
+Propos\'e par Sharon et al.~\cite{sharon2015conflict}, \textbf{CBS} est un algorithme \textbf{complet et optimal} \`a deux niveaux :
+\begin{itemize}
+    \item \textbf{Haut niveau (Arbre de Contraintes -- CT) :} Une recherche \textit{Best-First} ordonn\'ee par $J_{\text{SoC}}$ part d'un n\oe ud racine contenant les plus courts chemins ind\'ependants. À chaque n\oe ud extrait, le premier conflit est d\'etect\'e : s'il n'y en a aucun, le plan est optimal. Sinon, un conflit entre $a_i$ et $a_j$ g\'en\`ere \textbf{deux n\oe uds enfants} ajoutant la contrainte correspondante (sommet ou ar\^ete) respectivement \`a $a_i$ et \`a $a_j$.
+    \item \textbf{Bas niveau et am\'elioration CAT :} Seul l'agent recevant la nouvelle contrainte est replanifi\'e par Space-Time A*. Afin de briser les sym\'etries sans alt\'erer l'optimalit\'e, nous avons ajout\'e une \textbf{Conflict Avoidance Table (CAT)} comme crit\`ere secondaire de bris d'\'egalit\'e dans la file de priorit\'e $(f, c_{\text{CAT}}, h, t, v)$ : parmi les chemins de m\^eme co\^ut $f$, A* privil\'egie celui provoquant le moins de conflits avec les autres agents.
+\end{itemize}
+
+Un \textbf{validateur ind\'ependant} v\'erifie syst\'ematiquement chaque solution (d\'eparts, cibles, obstacles, continuit\'e des d\'eplacements, 0 violation de~\eqref{eq:vertex} et~\eqref{eq:edge}).
+
+% =====================================================================
+\section{Visualisation Interactive}
+% =====================================================================
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.49\textwidth]{ui_warehouse_cbs.png}\hfill
+    \includegraphics[width=0.49\textwidth]{ui_cbs_graph_full.png}
+    \caption{Interface interactive d\'evelopp\'ee en Python/Pygame. \textbf{À gauche :} sc\'enario \textit{Entrep\^ot} (8 agents, mode CBS) avec mode focalisation (\textit{spotlight}) sur le conflit s\'electionn\'e, coordonn\'ees des cellules, comparaison directe Cooperative A* vs CBS et explorateur hi\'erarchique d\'epliable. \textbf{À droite :} vue graphique modale de l'Arbre de Contraintes (\textit{Graphe CT}, touche \texttt{G}) affichant l'arbre binaire complet sur les petites instances (\textit{Couloir \'Etroit}) ou la branche gagnante et ses n\oe uds \'elagu\'es sur les grandes instances.}
+    \label{fig:ui}
+\end{figure*}
+
+Conform\'ement aux exigences didactiques, nous avons d\'evelopp\'e une simulation interactive avec \textbf{Pygame} (Fig.~\ref{fig:ui}) con\c{c}ue pour rendre transparent le fonctionnement interne des algorithmes :
+\begin{itemize}
+    \item \textbf{Trois modes p\'edagogiques :} \textit{Na\"if (Conflits)} (collisions en rouge sans coordination), \textit{Coop. A*} (table de r\'eservation spatio-temporelle et trace d\'ecisionnelle d\'epliable par agent : \texttt{D\'EPART}, \texttt{PAS}, \texttt{ATTENTE}, \texttt{D\'ETOUR}, \texttt{C\'EDER}, \texttt{CIBLE}) et \textit{CBS (Optimal)} (explorateur arborescent hi\'erarchique d\'epliable de l'Arbre CT et de la branche optimale).
+    \item \textbf{Vue graphique de l'Arbre CT (\texttt{Graphe CT}) :} Accessible par bouton ou touche \texttt{G}, elle dessine l'arbre binaire complet sur les instances compactes ($\le 23$ n\oe uds) et la branche gagnante accompagn\'ee de ses n\oe uds fr\`eres \'elagu\'es sur les instances denses.
+    \item \textbf{\'Edition directe et mode focalisation :} Contr\^ole pas-\`a-pas ($t \pm 1$), ajout/suppression de murs, d\'eplacement par glisser-d\'eposer des agents ($A_i$) et cibles ($G_i$), ajout al\'eatoire d'agents (\texttt{+ Agent}) avec recalcul instantan\'e. Cliquer sur un conflit ou un n\oe ud CT saute \`a l'instant $t$ et met en \'evidence uniquement les agents concern\'es tout en estompant les autres.
+\end{itemize}
+
+% =====================================================================
+\section{\'Evaluation Exp\'erimentale et Discussion}
+% =====================================================================
+
+\subsection{Protocole et Sc\'enarios Didactiques}
+Toutes les exp\'eriences ont \'et\'e ex\'ecut\'ees en Python~3.12 (temps mesur\'e par \texttt{perf\_counter}, m\'emoire pic par \texttt{tracemalloc}). Le Tableau~\ref{tab:scenarios} pr\'esente les r\'esultats sur 5 sc\'enarios repr\'esentatifs. Le validateur ind\'ependant confirme \textbf{0 violation de contrainte} sur l'ensemble des plans valides g\'en\'er\'es durant toute notre \'etude.
+
+\begin{table}[t]
+\centering
+\caption{Comparaison sur les 5 Sc\'enarios Didactiques (0 Violation)}
+\label{tab:scenarios}
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Sc\'enario} & \textbf{Algo} & \textbf{R\'es.} & \textbf{SoC} & \textbf{MK} & \textbf{ms} & \textbf{HL} & \textbf{LL} \\
+\midrule
+Couloir (2) & Coop. A* & Oui & 15 & 9 & 0.60 & 0 & 22 \\
+ & CBS & Oui & 15 & 9 & 2.87 & 8 & 191 \\
+\midrule
+Pi\`ege Pr. (2) & Coop. A* & \textbf{Non} & -- & -- & 0.87 & 0 & 143 \\
+ & CBS & \textbf{Oui} & \textbf{11} & \textbf{6} & 3.40 & 14 & 243 \\
+\midrule
+Carrefour (4) & Coop. A* & Oui & 29 & 8 & 0.71 & 0 & 40 \\
+ & CBS & Oui & 29 & 8 & 13.81 & 32 & 776 \\
+\midrule
+Goulet (4) & Coop. A* & Oui & 42 & 13 & 1.67 & 0 & 129 \\
+ & CBS & Oui & 42 & 13 & 1333.3 & 1024 & 93\,616 \\
+\midrule
+Entrep\^ot (8) & Coop. A* & Oui & 130 & 18 & 4.59 & 0 & 409 \\
+ & CBS & Oui & \textbf{116} & 18 & 45.26 & 40 & 2\,152 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Ces cinq cas illustrent trois propri\'et\'es fondamentales :
+\begin{enumerate}
+    \item \textbf{Compl\'etude :} Sur \textit{Pi\`ege Priorit\'e}, Cooperative A* \'echoue car $a_0$ atteint sa cible dans le couloir et bloque d\'efinitivement $a_1$, alors que CBS r\'esout optimalement en $3.40$~ms.
+    \item \textbf{Optimalit\'e :} Sur \textit{Entrep\^ot (8 agents)}, CBS r\'eduit le \textit{Sum of Costs} de \textbf{130 \`a 116} ($-10.8\%$) en $45.3$~ms.
+    \item \textbf{Sym\'etrie dans les goulets :} Sur \textit{Goulet (4 agents)}, CBS explore 1\,024 n\oe uds CT ($1.33$~s) pour prouver l'optimalit\'e du passage par la porte unique, contre $1.67$~ms pour Cooperative A*.
+\end{enumerate}
+
+\subsection{Passage \`a l'\'Echelle (Grille $10\times 10$, 15\% d'Obstacles)}
+Nous avons g\'en\'er\'e 12 instances al\'eatoires connexes pour chaque nombre d'agents $k \in \{2,4,6,8,10,12,14\}$ (84 instances au total, timeout CBS fix\'e \`a $2000$~ms).
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.80\textwidth]{fig1_scaling_time_success.png}
+    \caption{Passage \`a l'\'echelle sur grilles $10\times 10$ (15\% obstacles, 12 instances par $k$) : taux de succ\`es (gauche) et temps d'ex\'ecution moyen en \'echelle logarithmique (droite).}
+    \label{fig:scaling_time}
+\end{figure*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.80\textwidth]{fig2_states_memory.png}
+    \caption{Complexit\'e d'exploration et spatiale en fonction de $k$ : nombre moyen d'\'etats Space-Time A* explor\'es (gauche) et m\'emoire pic moyenne en Ko (droite), en \'echelle logarithmique.}
+    \label{fig:states_mem}
+\end{figure*}
+
+Les Figures~\ref{fig:scaling_time} et~\ref{fig:states_mem} montrent clairement la diff\'erence de complexit\'e :
+\begin{itemize}
+    \item \textbf{Temps et m\'emoire :} Pour $k \le 8$, les deux approches atteignent 100\% de succ\`es. Au-del\`a ($k=10 \dots 14$), le temps moyen de CBS cro\^it exponentiellement jusqu'\`a $1107$~ms (taux de succ\`es chutant \`a $58.3\%$), avec $33\,224$ \'etats A* explor\'es et $1583$~Ko de m\'emoire pic. À l'inverse, Cooperative A* reste entre $5$ et $17$~ms ($<420$~Ko), mais subit ponctuellement des blocages de priorit\'e ($91.7\%$ \`a $k=10,12$).
+    \item \textbf{Qualit\'e des solutions (Fig.~\ref{fig:quality}) :} Sur toutes les instances r\'esolues conjointement, CBS garantit un \textit{Sum of Costs} inf\'erieur ou \'egal \`a Cooperative A*, l'\'ecart s'accentuant avec la densit\'e (ex. $79$ vs $91$ \`a $k=12$). On remarque ponctuellement un \textit{Makespan} l\'eg\`erement sup\'erieur pour CBS \`a $k=14$ ($13.1$ vs $13.0$), car notre fonction objectif CBS minimise le SoC et non le Makespan.
+\end{itemize}
+
+\FloatBarrier
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.78\textwidth]{fig3_quality_soc_makespan.png}
+    \caption{Qualit\'e des solutions sur les instances r\'esolues par les deux algorithmes : Sum of Costs moyen (gauche) et Makespan moyen (droite).}
+    \label{fig:quality}
+\end{figure*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.78\textwidth]{fig4_heuristic_ablation.png}
+    \caption{\'Etude d'ablation sur grilles $12\times 12$ (6 agents) : comparaison entre l'heuristique de Manhattan et \textit{True-Distance} (BFS) dans CBS selon la densit\'e d'obstacles.}
+    \label{fig:heuristics}
+\end{figure*}
+
+\subsection{Impact de l'Heuristique (\textit{Ablation Study})}
+La Figure~\ref{fig:heuristics} compare les heuristiques \textit{Manhattan} et \textit{True-Distance (BFS)} dans CBS sur grilles $12\times 12$ (6 agents, 12 instances par densit\'e). À $10\%$ d'obstacles, les performances sont proches. En revanche, \`a \textbf{20\% d'obstacles}, \textit{True-Distance} divise par \textbf{4.2} le nombre d'\'etats Space-Time A* explor\'es ($42\,456 \to 10\,002$) et acc\'el\`ere CBS d'un facteur \textbf{2.4} ($149.5 \to 62.1$~ms). À $30\%$, le gain reste net ($70\,984 \to 45\,808$ \'etats).
+
+\subsection{Limites de Notre Mise en \OE uvre}
+\begin{itemize}
+    \item \textbf{CBS standard :} Sans techniques avanc\'ees de cassage de sym\'etrie (\textit{Disjoint Splitting}, \textit{Cardinal Conflicts}, \textit{Corridor Symmetry Reasoning}), l'arbre CT explose sur les goulets \'etroits tr\`es charg\'es.
+    \item \textbf{Cooperative A* :} L'ordre de priorit\'e statique provoque des \'echecs \'evitables (une am\'elioration directe serait le \textit{Priority-Based Search} ou des red\'emarrages al\'eatoires d'ordre).
+    \item \textbf{Mod\`ele :} L'impl\'ementation en Python pur, bien que tr\`es lisible, limite le nombre de n\oe uds trait\'es par seconde compar\'ee \`a du C++.
+\end{itemize}
+
+\FloatBarrier
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+
+Ce projet nous a permis de mod\'eliser rigoureusement le probl\`eme NP-difficile du MAPF, d'impl\'ementer deux approches d'IA compl\'ementaires (Cooperative A* et CBS) et de les illustrer par une simulation interactive p\'edagogique. Nos exp\'eriences confirment qu'aucun algorithme ne domine universellement : \textbf{CBS} s'impose lorsque l'optimalit\'e et la compl\'etude sont critiques sur des densit\'es mod\'er\'ees, tandis que \textbf{Cooperative A*} offre une r\'eactivit\'e quasi instantan\'ee pour de grands nombres d'agents au prix d'une perte d'optimalit\'e. Comme perspectives, l'int\'egration d'\textbf{ECBS} (\textit{Enhanced CBS}, sous-optimal born\'e) permettrait de combiner les avantages des deux mondes.
+
+% =====================================================================
+\section{Utilisation d'Outils d'IA}
+% =====================================================================
+
+Conform\'ement aux consignes du cours, nous documentons l'usage d'outils d'intelligence artificielle dans ce projet : nous avons utilis\'e un assistant de programmation IA (mod\`ele Gemini / environnement Antigravity) comme support pour structurer l'architecture modulaire Python, acc\'el\'erer l'\'ecriture de l'interface Pygame, g\'en\'erer les scripts de benchmark \texttt{matplotlib} et affiner la mise en forme LaTeX. L'ensemble de la formulation math\'ematique, des choix algorithmiques (ajout de l'heuristique BFS et de la table CAT apr\`es analyse d'un blocage sur le sc\'enario \textit{Goulet}), de la v\'erification par tests unitaires (\texttt{pytest}) et de l'interpr\'etation critique des r\'esultats exp\'erimentaux a \'et\'e contr\^ol\'e, compris et valid\'e par les membres du groupe.
+
+% =====================================================================
+\begin{thebibliography}{4}
+
+\bibitem{sharon2015conflict}
+G.~Sharon, R.~Stern, A.~Felner, and N.~R. Sturtevant, ``Conflict-based search for optimal multi-agent pathfinding,'' \textit{Artificial Intelligence}, vol.~219, pp.~40--66, 2015.
+
+\bibitem{silver2005cooperative}
+D.~Silver, ``Cooperative pathfinding,'' in \textit{Proc. AAAI Conference on Artificial Intelligence and Interactive Digital Entertainment (AIIDE)}, 2005, pp.~117--122.
+
+\bibitem{yu2013structure}
+J.~Yu and S.~M. LaValle, ``Structure and intractability of optimal multi-robot path planning on graphs,'' in \textit{Proc. AAAI Conference on Artificial Intelligence}, 2013, pp.~1443--1449.
+
+\bibitem{stern2019multi}
+R.~Stern \textit{et al.}, ``Multi-agent pathfinding: Definitions, variants, and benchmarks,'' in \textit{Proc. International Symposium on Combinatorial Search (SoCS)}, 2019, pp.~151--158.
+
+\end{thebibliography}
+
+\end{document}
