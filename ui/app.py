@@ -423,12 +423,14 @@ class MAPFVisualizerApp:
                 accent=ACCENT_RED,
             )
         )
-        # Visual CT Graph button in sidebar header (top-right)
+        # Visual CT & Agent Graph button in sidebar header (top-right)
         self.buttons.append(
             Button(
                 rect=pygame.Rect(self.WINDOW_W - 124, 16, 110, 26),
-                label="Graphe CT (G)",
-                on_click=self.ct_graph.toggle,
+                label="Graphes (G)",
+                on_click=lambda: self.ct_graph.toggle(
+                    default_algo="ca" if self.view_mode == self.MODE_CA else "cbs"
+                ),
                 active=lambda: self.ct_graph.visible,
                 accent=ACCENT_CYAN,
             )
@@ -1229,7 +1231,13 @@ class MAPFVisualizerApp:
         self._draw_control_panel()
         self._draw_conflict_sidebar()
         self._draw_buttons()
-        self.ct_graph.draw(self.screen, self.cbs_result)
+        self.ct_graph.draw(
+            self.screen,
+            self.cbs_result,
+            ca_result=self.ca_result,
+            instance=self.instance,
+            view_mode=self.view_mode,
+        )
 
     def _draw_header(self) -> None:
         title = self.font_title.render(
@@ -1882,7 +1890,9 @@ class MAPFVisualizerApp:
                     elif event.key == pygame.K_r:
                         self.load_random()
                     elif event.key == pygame.K_g:
-                        self.ct_graph.toggle()
+                        self.ct_graph.toggle(
+                            default_algo="ca" if self.view_mode == self.MODE_CA else "cbs"
+                        )
                     elif event.key in (
                         pygame.K_1,
                         pygame.K_2,
