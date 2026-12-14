@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Dict, List, Optional, Set, Tuple, Union
 
 import pygame
@@ -59,6 +60,20 @@ def _short_constraint(c: Optional[Constraint]) -> str:
     return f"Non A{c.agent}@{p1} t{c.time}"
 
 
+def _edge_badge_constraint(c: Optional[Constraint], compact: bool = False) -> str:
+    if c is None:
+        return "Racine"
+    p1 = f"{c.pos1[0]},{c.pos1[1]}"
+    if c.is_edge and c.pos2 is not None:
+        p2 = f"{c.pos2[0]},{c.pos2[1]}"
+        if compact:
+            return f"¬A{c.agent}:({p1})→({p2})"
+        return f"Non A{c.agent}:({p1})->({p2})"
+    if compact:
+        return f"¬A{c.agent}@({p1}) t{c.time}"
+    return f"Non A{c.agent}@({p1}) t{c.time}"
+
+
 def _short_agent_constraint(c: Constraint) -> str:
     p1 = f"({c.pos1[0]},{c.pos1[1]})"
     if c.is_edge and c.pos2 is not None:
@@ -99,7 +114,7 @@ def _move_arrow(prev: Position, curr: Position) -> str:
 class CTGraphOverlay:
     """Modal overlay drawing the CBS CT tree AND per-agent Space-Time graphs."""
 
-    FULL_TREE_LIMIT = 23
+    FULL_TREE_LIMIT = 35
 
     def __init__(self) -> None:
         self.visible: bool = False
@@ -258,7 +273,7 @@ class CTGraphOverlay:
         children: Dict[int, List[int]],
         canvas: pygame.Rect,
     ) -> Tuple[Dict[int, Tuple[int, int]], int, int]:
-        """Compute clean non-overlapping (x, y) centers for a full binary tree."""
+        """Compute clean non-overlapping (x, y) centers for a full circular binary tree."""
         depths: Dict[int, int] = {}
         order_x: Dict[int, float] = {}
         leaf_counter = [0]
@@ -282,30 +297,35 @@ class CTGraphOverlay:
         num_leaves = max(1, leaf_counter[0])
         max_depth = max(depths.values(), default=0)
 
-        node_w = min(176, max(124, int((canvas.w - 40) / num_leaves) - 10))
-        node_h = 56
-        level_gap = 104
+        # Circular radius & vertical spacing fitted cleanly inside canvas
+        radius = min(24, max(18, int((canvas.w - 80) / (num_leaves * 2.7))))
+        if max_depth > 0:
+            fitted_gap = (canvas.h - 2 * radius - 52) // max_depth
+            level_gap = min(94, max(64, fitted_gap))
+        else:
+            level_gap = 90
 
-        usable_w = max(canvas.w - node_w - 40, 100)
+        pad_x = max(56, radius + 36)
+        usable_w = max(canvas.w - 2 * pad_x, 120)
         positions: Dict[int, Tuple[int, int]] = {}
         for nid, slot in order_x.items():
             if num_leaves == 1:
                 cx = canvas.centerx
             else:
-                cx = int(canvas.x + 20 + node_w / 2 + (slot / (num_leaves - 1)) * usable_w)
-            cy = int(canvas.y + 48 + depths[nid] * level_gap - self.scroll_y)
+                cx = int(canvas.x + pad_x + (slot / (num_leaves - 1)) * usable_w)
+            cy = int(canvas.y + radius + 16 + depths[nid] * level_gap - self.scroll_y)
             positions[nid] = (cx, cy)
 
-        total_h = (max_depth + 1) * level_gap + 60
+        total_h = (max_depth + 1) * level_gap + radius * 2 + 24
         self._max_scroll = float(max(0, total_h - canvas.h))
-        return positions, node_w, node_h
+        return positions, radius * 2, radius * 2
 
     def _compute_spine_layout(
         self,
         cbs_result: SolverResult,
         canvas: pygame.Rect,
     ) -> Tuple[List[int], Dict[int, Tuple[int, int]], int, int]:
-        """Compute a crisp vertical Winning Spine + Sibling layout for large CT trees."""
+        """Compute a crisp vertical circular Winning Spine + Sibling layout for large CT trees."""
         nodes = cbs_result.ct_nodes_by_id
         children = cbs_result.ct_children
         spine = [rec.node_id for rec in cbs_result.branch_trace]
@@ -324,17 +344,16 @@ class CTGraphOverlay:
             pos_map, nw, nh = self._compute_full_tree_layout(sub_nodes, children, canvas)
             return bfs_ids, pos_map, nw, nh
 
-        node_w = 240
-        node_h = 58
-        level_gap = 96
+        radius = 27
+        level_gap = 98
 
-        left_x = canvas.centerx - 175
-        right_x = canvas.centerx + 175
+        left_x = canvas.centerx - 170
+        right_x = canvas.centerx + 170
         positions: Dict[int, Tuple[int, int]] = {}
         shown_ids: List[int] = []
 
         for lvl, nid in enumerate(spine):
-            cy = int(canvas.y + 48 + lvl * level_gap - self.scroll_y)
+            cy = int(canvas.y + 44 + lvl * level_gap - self.scroll_y)
             if lvl == 0:
                 positions[nid] = (canvas.centerx, cy)
                 shown_ids.append(nid)
@@ -349,9 +368,9 @@ class CTGraphOverlay:
                         positions[s_id] = (right_x if win_is_left else left_x, cy)
                         shown_ids.append(s_id)
 
-        total_h = len(spine) * level_gap + 60
+        total_h = len(spine) * level_gap + 56
         self._max_scroll = float(max(0, total_h - canvas.h))
-        return shown_ids, positions, node_w, node_h
+        return shown_ids, positions, radius * 2, radius * 2
 
     def _draw_tab_bar(
         self,
@@ -569,7 +588,8 @@ class CTGraphOverlay:
         prev_clip = screen.get_clip()
         screen.set_clip(canvas.inflate(-4, -4))
 
-        # 1. Draw parent -> child edges + constraint labels
+        # 1. Draw parent -> child directional arrows + constraint badges
+        radius = nw // 2
         shown_set = set(shown_ids)
         for nid in shown_ids:
             if nid not in positions:
@@ -580,25 +600,56 @@ class CTGraphOverlay:
                 continue
             px, py = positions[pid]
             cx, cy = positions[nid]
-            start_pt = (px, py + nh // 2)
-            end_pt = (cx, cy - nh // 2)
+            dx = cx - px
+            dy = cy - py
+            dist = max(1.0, math.hypot(dx, dy))
+            ux, uy = dx / dist, dy / dist
+
+            start_pt = (int(px + ux * (radius + 2)), int(py + uy * (radius + 2)))
+            end_pt = (int(cx - ux * (radius + 4)), int(cy - uy * (radius + 4)))
 
             if rec.is_solution:
-                ecol, ew = EDGE_SOL, 3
+                ecol, ew, dashed = EDGE_SOL, 3, False
             elif nid in win_ids and pid in win_ids:
-                ecol, ew = EDGE_WIN, 3
+                ecol, ew, dashed = EDGE_WIN, 3, False
+            elif rec.is_expanded:
+                ecol, ew, dashed = NODE_EXP_BORDER, 2, False
             else:
-                ecol, ew = EDGE_NORMAL, 2
+                ecol, ew, dashed = NODE_PRUNED_BORDER, 2, True
 
-            pygame.draw.line(screen, ecol, start_pt, end_pt, ew)
+            if dashed:
+                self._draw_dashed_line(screen, ecol, start_pt, end_pt, dash_len=4, width=ew)
+            else:
+                pygame.draw.line(screen, ecol, start_pt, end_pt, ew)
 
-            c_lbl = _short_constraint(rec.added_constraint)
+            # Sharp arrowhead at end_pt pointing along (ux, uy)
+            ang = math.atan2(uy, ux)
+            head_len = 8.0
+            a1 = (
+                int(end_pt[0] - head_len * math.cos(ang - 0.45)),
+                int(end_pt[1] - head_len * math.sin(ang - 0.45)),
+            )
+            a2 = (
+                int(end_pt[0] - head_len * math.cos(ang + 0.45)),
+                int(end_pt[1] - head_len * math.sin(ang + 0.45)),
+            )
+            pygame.draw.polygon(screen, ecol, [end_pt, a1, a2])
+
+            # Edge constraint badge placed cleanly beside the arrow
+            c_lbl = _edge_badge_constraint(rec.added_constraint, compact=is_full_mode)
             is_left_child = cx < px
-            frac = 0.40 if (is_full_mode and is_left_child) else (0.64 if is_full_mode else 0.50)
+            narrow_pair = is_full_mode and abs(cx - px) < 75
+            if is_full_mode:
+                frac = 0.36 if is_left_child else 0.66
+            else:
+                frac = 0.50
             mx = int(start_pt[0] + (end_pt[0] - start_pt[0]) * frac)
             my = int(start_pt[1] + (end_pt[1] - start_pt[1]) * frac)
+            if narrow_pair:
+                mx += -14 if is_left_child else 14
             badge_font = self.font_mono if not is_full_mode else self.font_mono_xs
-            badge_txt = badge_font.render(c_lbl, True, TEXT_PRIMARY if nid in win_ids else TEXT_MUTED)
+            txt_col = TEXT_PRIMARY if (nid in win_ids or rec.is_expanded) else TEXT_MUTED
+            badge_txt = badge_font.render(c_lbl, True, txt_col)
             br = pygame.Rect(
                 mx - badge_txt.get_width() // 2 - 3,
                 my - badge_txt.get_height() // 2 - 2,
@@ -609,44 +660,59 @@ class CTGraphOverlay:
             pygame.draw.rect(screen, ecol, br, 1, border_radius=4)
             screen.blit(badge_txt, (br.x + 3, br.y + 2))
 
-        # 2. Draw node boxes
+        # 2. Draw circular CT nodes
         self._node_rects.clear()
         for nid in shown_ids:
             if nid not in positions:
                 continue
             rec = nodes[nid]
             cx, cy = positions[nid]
-            rect = pygame.Rect(cx - nw // 2, cy - nh // 2, nw, nh)
-            if rect.bottom < canvas.y or rect.top > canvas.bottom:
+            rect = pygame.Rect(cx - radius, cy - radius, radius * 2, radius * 2)
+            if rect.bottom + 20 < canvas.y or rect.top - 10 > canvas.bottom:
                 continue
             self._node_rects[nid] = rect
 
             if rec.is_solution:
-                bg, bd = NODE_SOL_BG, NODE_SOL_BORDER
+                bg, bd, cost_col = NODE_SOL_BG, NODE_SOL_BORDER, NODE_SOL_BORDER
             elif nid in win_ids:
-                bg, bd = NODE_WIN_BG, NODE_WIN_BORDER
+                bg, bd, cost_col = NODE_WIN_BG, NODE_WIN_BORDER, NODE_WIN_BORDER
             elif rec.is_expanded:
-                bg, bd = NODE_EXP_BG, NODE_EXP_BORDER
+                bg, bd, cost_col = NODE_EXP_BG, NODE_EXP_BORDER, (96, 165, 250)
             else:
-                bg, bd = NODE_PRUNED_BG, NODE_PRUNED_BORDER
+                bg, bd, cost_col = NODE_PRUNED_BG, NODE_PRUNED_BORDER, TEXT_MUTED
 
             is_sel = self.selected_node_id == nid
-            pygame.draw.rect(screen, bg, rect, border_radius=7)
-            pygame.draw.rect(screen, ACCENT_CYAN if is_sel else bd, rect, 3 if is_sel else 2, border_radius=7)
+            pygame.draw.circle(screen, bg, (cx, cy), radius)
+            if is_sel:
+                pygame.draw.circle(screen, ACCENT_CYAN, (cx, cy), radius + 2, 3)
+            elif not rec.is_expanded and not rec.is_solution:
+                # Dashed circular ring for unexpanded/pruned leaves
+                segs = 18
+                for s in range(0, segs, 2):
+                    a_s = (2 * math.pi * s) / segs
+                    a_e = (2 * math.pi * (s + 1)) / segs
+                    p_s = (int(cx + radius * math.cos(a_s)), int(cy + radius * math.sin(a_s)))
+                    p_e = (int(cx + radius * math.cos(a_e)), int(cy + radius * math.sin(a_e)))
+                    pygame.draw.line(screen, bd, p_s, p_e, 2)
+            else:
+                pygame.draw.circle(screen, bd, (cx, cy), radius, 2)
 
-            star = " ★" if (nid in win_ids and nid != 0) else ""
-            top_txt = f"Racine N0 | {rec.soc}" if nid == 0 else f"N{nid} | Coût={rec.soc}{star}"
-            bot_txt = _short_conflict(rec)
-            if not is_full_mode and nid not in win_ids:
+            top_txt = f"N{nid}"
+            bot_txt = f"{rec.soc}"
+            t1 = self.font_mono_bold.render(top_txt, True, NODE_SOL_BORDER if rec.is_solution else TEXT_PRIMARY)
+            t2 = self.font_mono.render(bot_txt, True, cost_col)
+            screen.blit(t1, (cx - t1.get_width() // 2, cy - t1.get_height() + 1))
+            screen.blit(t2, (cx - t2.get_width() // 2, cy + 2))
+
+            # Extra status pills for spine mode or optimal solution
+            if rec.is_solution:
+                opt_s = self.font_mono_xs.render("★ OPTIMAL", True, NODE_SOL_BORDER)
+                screen.blit(opt_s, (cx - opt_s.get_width() // 2, cy + radius + 4))
+            elif not is_full_mode and nid not in win_ids:
                 desc = self._count_descendants(nid, children)
                 if desc > 0:
-                    bot_txt = f"({desc} sous-nœuds élagués)"
-
-            t1 = self.font_mono_bold.render(top_txt, True, TEXT_PRIMARY)
-            t2_col = NODE_SOL_BORDER if rec.is_solution else TEXT_MUTED
-            t2 = self.font_mono.render(bot_txt, True, t2_col)
-            screen.blit(t1, (rect.centerx - t1.get_width() // 2, rect.y + 9))
-            screen.blit(t2, (rect.centerx - t2.get_width() // 2, rect.y + 31))
+                    prn_s = self.font_mono_xs.render(f"({desc} élagués)", True, TEXT_MUTED)
+                    screen.blit(prn_s, (cx - prn_s.get_width() // 2, cy + radius + 4))
 
         screen.set_clip(prev_clip)
 
