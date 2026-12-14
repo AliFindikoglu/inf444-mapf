@@ -114,11 +114,11 @@ def _format_constraint_verbose(c: Constraint) -> str:
 class MAPFVisualizerApp:
     """Interactive Pygame application for exploring MAPF problems and AI solvers."""
 
-    DEFAULT_W = 1480
-    DEFAULT_H = 820
-    CONTROL_W = 400
-    SIDEBAR_W = 370
-    ROW_H = 38
+    DEFAULT_W = 1840
+    DEFAULT_H = 980
+    CONTROL_W = 430
+    SIDEBAR_W = 420
+    ROW_H = 40
 
     MODE_NAIVE = "naive"
     MODE_CA = "ca"
@@ -132,8 +132,8 @@ class MAPFVisualizerApp:
         pygame.init()
         info = pygame.display.Info()
         if info.current_w and info.current_w > 900:
-            self.WINDOW_W = min(self.DEFAULT_W, max(1280, info.current_w - 50))
-            self.WINDOW_H = min(self.DEFAULT_H, max(720, info.current_h - 70))
+            self.WINDOW_W = min(self.DEFAULT_W, max(1280, info.current_w - 40))
+            self.WINDOW_H = min(self.DEFAULT_H, max(720, info.current_h - 80))
         else:
             self.WINDOW_W = self.DEFAULT_W
             self.WINDOW_H = self.DEFAULT_H

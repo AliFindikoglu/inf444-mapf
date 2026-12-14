@@ -67,11 +67,24 @@ def _edge_badge_constraint(c: Optional[Constraint], compact: bool = False) -> st
     if c.is_edge and c.pos2 is not None:
         p2 = f"{c.pos2[0]},{c.pos2[1]}"
         if compact:
-            return f"¬A{c.agent}:({p1})→({p2})"
-        return f"Non A{c.agent}:({p1})->({p2})"
+            return f"✕ A{c.agent}:({p1})→({p2})"
+        return f"✕ A{c.agent}:({p1})->({p2})"
     if compact:
-        return f"¬A{c.agent}@({p1}) t{c.time}"
-    return f"Non A{c.agent}@({p1}) t{c.time}"
+        return f"✕ A{c.agent}@({p1}) t{c.time}"
+    return f"✕ A{c.agent}@({p1}) t{c.time}"
+
+
+def _constraint_sentence_fr(c: Optional[Constraint]) -> str:
+    if c is None:
+        return "Nœud racine : aucune contrainte imposée aux agents."
+    p1 = f"({c.pos1[0]}, {c.pos1[1]})"
+    if c.is_edge and c.pos2 is not None:
+        p2 = f"({c.pos2[0]}, {c.pos2[1]})"
+        return (
+            f"L'agent A{c.agent} ne peut pas passer de la case {p1} "
+            f"vers la case {p2} à l'instant t={c.time}."
+        )
+    return f"L'agent A{c.agent} ne peut pas se trouver sur la case {p1} à l'instant t={c.time}."
 
 
 def _short_agent_constraint(c: Constraint) -> str:
@@ -122,6 +135,7 @@ class CTGraphOverlay:
         self.visible: bool = False
         self.scroll_y: float = 0.0
         self.selected_node_id: Optional[int] = None
+        self.selected_edge_id: Optional[int] = None
 
         # Active tab: "ct" for Arbre CT, or int agent_id for per-agent Space-Time graph
         self.active_tab: Union[str, int] = "ct"
@@ -140,6 +154,7 @@ class CTGraphOverlay:
         self._drag_last: Tuple[int, int] = (0, 0)
 
         self._node_rects: Dict[int, pygame.Rect] = {}
+        self._edge_rects: Dict[int, pygame.Rect] = {}
         self._step_rects: Dict[int, pygame.Rect] = {}
         self._tab_rects: List[Tuple[Union[str, int], pygame.Rect]] = []
         self._algo_rects: Dict[str, pygame.Rect] = {}
@@ -150,23 +165,24 @@ class CTGraphOverlay:
         self._known_agent_ids: List[int] = []
 
         font_candidates = ["DejaVu Sans", "Ubuntu", "Liberation Sans", "Arial"]
-        self.font_title = pygame.font.SysFont(font_candidates, 19, bold=True)
-        self.font_sub = pygame.font.SysFont(font_candidates, 13, bold=True)
-        self.font_small = pygame.font.SysFont(font_candidates, 12)
+        self.font_title = pygame.font.SysFont(font_candidates, 21, bold=True)
+        self.font_sub = pygame.font.SysFont(font_candidates, 14, bold=True)
+        self.font_small = pygame.font.SysFont(font_candidates, 13)
         self.font_mono_xs = pygame.font.SysFont(
-            ["DejaVu Sans Mono", "Ubuntu Mono", "monospace"], 10
-        )
-        self.font_mono = pygame.font.SysFont(
             ["DejaVu Sans Mono", "Ubuntu Mono", "monospace"], 11
         )
+        self.font_mono = pygame.font.SysFont(
+            ["DejaVu Sans Mono", "Ubuntu Mono", "monospace"], 12
+        )
         self.font_mono_bold = pygame.font.SysFont(
-            ["DejaVu Sans Mono", "Ubuntu Mono", "monospace"], 11, bold=True
+            ["DejaVu Sans Mono", "Ubuntu Mono", "monospace"], 12, bold=True
         )
 
     def open(self, default_algo: str = "cbs") -> None:
         self.visible = True
         self.scroll_y = 0.0
         self.selected_node_id = 0
+        self.selected_edge_id = None
         self.selected_step_t = 0
         self._ct_needs_autofit = True
         self._dragging = False
@@ -292,9 +308,16 @@ class CTGraphOverlay:
                 was_click = not self._drag_moved
                 self._dragging = False
                 if was_click and self.active_tab == "ct":
+                    # Check edge constraint badges first so clicking an edge shows the French explanation
+                    for nid, erect in self._edge_rects.items():
+                        if erect.collidepoint((mx, my)):
+                            self.selected_edge_id = nid
+                            self.selected_node_id = nid
+                            return True
                     for nid, rect in self._node_rects.items():
                         if rect.collidepoint((mx, my)):
                             self.selected_node_id = nid
+                            self.selected_edge_id = None
                             return True
                 return True
             return True
@@ -586,7 +609,7 @@ class CTGraphOverlay:
         dim.fill(BG_DIM)
         screen.blit(dim, (0, 0))
 
-        margin_x, margin_y = 56, 32
+        margin_x, margin_y = 28, 20
         modal = pygame.Rect(margin_x, margin_y, w - 2 * margin_x, h - 2 * margin_y)
         pygame.draw.rect(screen, MODAL_BG, modal, border_radius=12)
         pygame.draw.rect(screen, MODAL_BORDER, modal, 2, border_radius=12)
@@ -727,6 +750,7 @@ class CTGraphOverlay:
         screen.set_clip(canvas.inflate(-4, -4))
 
         # 1. Draw parent -> child directional arrows + constraint badges
+        self._edge_rects.clear()
         shown_set = set(shown_ids)
         show_all_badges = self.zoom >= 0.52 or not is_full_mode
         for nid in shown_ids:
@@ -797,14 +821,23 @@ class CTGraphOverlay:
                 txt_col = TEXT_PRIMARY if (nid in win_ids or rec.is_expanded) else TEXT_MUTED
                 badge_txt = badge_font.render(c_lbl, True, txt_col)
                 br = pygame.Rect(
-                    mx - badge_txt.get_width() // 2 - 3,
+                    mx - badge_txt.get_width() // 2 - 4,
                     my - badge_txt.get_height() // 2 - 2,
-                    badge_txt.get_width() + 6,
+                    badge_txt.get_width() + 8,
                     badge_txt.get_height() + 4,
                 )
-                pygame.draw.rect(screen, MODAL_BG, br, border_radius=4)
-                pygame.draw.rect(screen, ecol, br, 1, border_radius=4)
-                screen.blit(badge_txt, (br.x + 3, br.y + 2))
+                is_edge_sel = self.selected_edge_id == nid
+                pygame.draw.rect(screen, (28, 44, 68) if is_edge_sel else MODAL_BG, br, border_radius=4)
+                pygame.draw.rect(
+                    screen,
+                    ACCENT_CYAN if is_edge_sel else ecol,
+                    br,
+                    2 if is_edge_sel else 1,
+                    border_radius=4,
+                )
+                screen.blit(badge_txt, (br.x + 4, br.y + 2))
+                if canvas.colliderect(br):
+                    self._edge_rects[nid] = br.inflate(4, 4)
 
         # 2. Draw circular CT nodes
         self._node_rects.clear()
@@ -876,9 +909,19 @@ class CTGraphOverlay:
         pygame.draw.rect(screen, CARD_BG, foot, border_radius=8)
         pygame.draw.rect(screen, MODAL_BORDER, foot, 1, border_radius=8)
 
+        sel_edge_rec = nodes.get(self.selected_edge_id) if self.selected_edge_id is not None else None
         sel_rec = nodes.get(self.selected_node_id) if self.selected_node_id is not None else None
-        if sel_rec is None:
-            info1 = "Cliquez sur un nœud CT ci-dessus pour inspecter sa contrainte, son coût et son conflit."
+        if sel_edge_rec is not None and sel_edge_rec.added_constraint is not None:
+            c = sel_edge_rec.added_constraint
+            p_str = f"N{sel_edge_rec.parent_id}" if sel_edge_rec.parent_id is not None else "Racine"
+            ctype = "Contrainte d'arête (échange)" if c.is_edge else "Contrainte de sommet"
+            info1 = (
+                f"Branche {p_str} -> N{sel_edge_rec.node_id}  |  {ctype}  |  "
+                f"Agent A{c.agent}  |  Instant t={c.time}  |  Nouveau SoC : {sel_edge_rec.soc}"
+            )
+            info2 = _constraint_sentence_fr(c)
+        elif sel_rec is None:
+            info1 = "Cliquez sur un nœud ou une étiquette d'arête (✕) pour lire sa contrainte en français."
             info2 = ""
         else:
             p_str = "Aucun (Racine)" if sel_rec.parent_id is None else f"N{sel_rec.parent_id}"
