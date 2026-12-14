@@ -33,7 +33,7 @@
 \maketitle
 
 \begin{abstract}
-Le probl\`eme de recherche de chemin multi-agents (\textit{Multi-Agent Pathfinding} -- MAPF) consiste \`a planifier simultan\'ement des trajectoires sans collision pour $k$ agents sur un environnement partag\'e. Bien que la planification pour un seul agent soit polynomiale, le MAPF optimal est NP-difficile en raison de la croissance exponentielle de l'espace d'\'etats joint ($|V|^k$). Dans ce projet, nous formalisons math\'ematiquement le MAPF sur grille 2D discr\`ete, pr\'esentons une abstraction rigoureuse, puis impl\'ementons et comparons deux techniques d'intelligence artificielle en Python : une approche d\'ecoupl\'ee par priorit\'es (\textbf{Cooperative A*}) et une approche optimale \`a deux niveaux (\textbf{Conflict-Based Search -- CBS}) enrichie d'une heuristique \textit{True-Distance} (BFS) et d'une table d'\'evitement de conflits (CAT). Nous d\'eveloppons \'egalement une application interactive (\textit{Pygame}) illustrant la r\'esolution des conflits en temps r\'eel, et \'evaluons exp\'erimentalement le compromis fondamental entre optimalit\'e, compl\'etude et passage \`a l'\'echelle.
+Le probl\`eme de recherche de chemin multi-agents (\textit{Multi-Agent Pathfinding}, MAPF) consiste \`a planifier simultan\'ement des trajectoires sans collision pour $k$ agents sur un environnement partag\'e. Bien que la planification pour un seul agent soit polynomiale, le MAPF optimal est NP-difficile en raison de la croissance exponentielle de l'espace d'\'etats joint ($|V|^k$). Dans ce projet, nous formalisons math\'ematiquement le MAPF sur grille 2D discr\`ete, pr\'esentons une abstraction rigoureuse, puis impl\'ementons et comparons deux techniques d'intelligence artificielle en Python : une approche d\'ecoupl\'ee par priorit\'es (\textbf{Cooperative A*}) et une approche optimale \`a deux niveaux (\textbf{Conflict-Based Search}, CBS) enrichie d'une heuristique \textit{True-Distance} (BFS) et d'une table d'\'evitement de conflits (CAT). Nous d\'eveloppons \'egalement une application interactive (\textit{Pygame}) illustrant la r\'esolution des conflits en temps r\'eel, et \'evaluons exp\'erimentalement le compromis fondamental entre optimalit\'e, compl\'etude et passage \`a l'\'echelle.
 \end{abstract}
 
 % =====================================================================
@@ -116,14 +116,14 @@ Contrairement \`a un A* classique sur $(x,y)$, notre solveur bas niveau recherch
 \subsection{Approche 1 : Cooperative A* (Planification par Priorit\'es)}
 Inspir\'e de Silver~\cite{silver2005cooperative}, \textbf{Cooperative A*} planifie les agents s\'equentiellement selon un ordre de priorit\'e fixe ($a_0, a_1, \dots, a_{k-1}$). Chaque agent ex\'ecute Space-Time A* puis inscrit ses cellules occup\'ees, ses ar\^etes inverses et sa cible finale (r\'eservation permanente) dans une \textit{table de r\'eservation} partag\'ee.
 \begin{itemize}
-    \item \textbf{Avantage :} Tr\`es rapide -- seulement $k$ appels \`a Space-Time A*.
+    \item \textbf{Avantage :} Tr\`es rapide, avec seulement $k$ appels \`a Space-Time A*.
     \item \textbf{Limites :} \textbf{Non optimal} (les agents prioritaires ne font aucune concession) et \textbf{incomplet} (un agent prioritaire peut bloquer d\'efinitivement un passage \'etroit).
 \end{itemize}
 
 \subsection{Approche 2 : Conflict-Based Search (CBS) avec CAT}
 Propos\'e par Sharon et al.~\cite{sharon2015conflict}, \textbf{CBS} est un algorithme \textbf{complet et optimal} \`a deux niveaux :
 \begin{itemize}
-    \item \textbf{Haut niveau (Arbre de Contraintes -- CT) :} Une recherche \textit{Best-First} ordonn\'ee par $J_{\text{SoC}}$ part d'un n\oe ud racine contenant les plus courts chemins ind\'ependants. À chaque n\oe ud extrait, le premier conflit est d\'etect\'e : s'il n'y en a aucun, le plan est optimal. Sinon, un conflit entre $a_i$ et $a_j$ g\'en\`ere \textbf{deux n\oe uds enfants} ajoutant la contrainte correspondante (sommet ou ar\^ete) respectivement \`a $a_i$ et \`a $a_j$.
+    \item \textbf{Haut niveau (Arbre de Contraintes, CT) :} Une recherche \textit{Best-First} ordonn\'ee par $J_{\text{SoC}}$ part d'un n\oe ud racine contenant les plus courts chemins ind\'ependants. À chaque n\oe ud extrait, le premier conflit est d\'etect\'e : s'il n'y en a aucun, le plan est optimal. Sinon, un conflit entre $a_i$ et $a_j$ g\'en\`ere \textbf{deux n\oe uds enfants} ajoutant la contrainte correspondante (sommet ou ar\^ete) respectivement \`a $a_i$ et \`a $a_j$.
     \item \textbf{Bas niveau et am\'elioration CAT :} Seul l'agent recevant la nouvelle contrainte est replanifi\'e par Space-Time A*. Afin de briser les sym\'etries sans alt\'erer l'optimalit\'e, nous avons ajout\'e une \textbf{Conflict Avoidance Table (CAT)} comme crit\`ere secondaire de bris d'\'egalit\'e dans la file de priorit\'e $(f, c_{\text{CAT}}, h, t, v)$ : parmi les chemins de m\^eme co\^ut $f$, A* privil\'egie celui provoquant le moins de conflits avec les autres agents.
 \end{itemize}
 
@@ -168,7 +168,7 @@ Toutes les exp\'eriences ont \'et\'e ex\'ecut\'ees en Python~3.12 (temps mesur\'
 Couloir (2) & Coop. A* & Oui & 15 & 9 & 0.60 & 0 & 22 \\
  & CBS & Oui & 15 & 9 & 2.87 & 8 & 191 \\
 \midrule
-Pi\`ege Pr. (2) & Coop. A* & \textbf{Non} & -- & -- & 0.87 & 0 & 143 \\
+Pi\`ege Pr. (2) & Coop. A* & \textbf{Non} & - & - & 0.87 & 0 & 143 \\
  & CBS & \textbf{Oui} & \textbf{11} & \textbf{6} & 3.40 & 14 & 243 \\
 \midrule
 Carrefour (4) & Coop. A* & Oui & 29 & 8 & 0.71 & 0 & 40 \\
